@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>文件夹导出工具 V24.0 (100%离线版)</title>
+    <style>
+        :root { --primary: #007bff; --bg: #f4f6f9; --text: #333; }
+        body {
+            font-family: "Microsoft YaHei", sans-serif;
+            background-color: var(--bg);
+            color: var(--text);
+            margin: 0; padding: 20px;
+            display: flex; flex-direction: column; align-items: center;
+            min-height: 100vh;
+        }
+        .container {
+            width: 100%; max-width: 900px;
+            background: #fff; padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.05);
+        }
+        h1 { text-align: center; margin-bottom: 20px; color: #2c3e50; }
+        .upload-box {
+            display: block;
+            border: 2px dashed #ccc;
+            border-radius: 10px;
+            padding: 30px;
+            text-align: center;
+            cursor: pointer;
+            transition: 0.3s;
+            background: #fafafa;
+            user-select: none;
+        }
+        .upload-box:hover { border-color: var(--primary); background: #eef7ff; }
+        #folderInput { display: none; }
+        .stats {
+            margin: 15px 0; padding: 10px;
+            background: #e6fffa; color: #006666;
+            border: 1px solid #b2f5ea; border-radius: 5px;
+            display: flex; justify-content: space-between;
+            font-weight: bold; font-size: 14px;
+        }
+        .toolbar {
+            display: flex; flex-wrap: wrap; gap: 10px;
+            margin-bottom: 15px; align-items: center;
+            padding-bottom: 15px; border-bottom: 1px solid #eee;
+        }
+        .btn {
+            padding: 8px 15px; border: none; border-radius: 4px;
+            cursor: pointer; color: white; font-size: 14px;
+            display: flex; align-items: center; gap: 5px;
+        }
+        .btn:hover { opacity: 0.9; }
+        .btn-blue { background: #007bff; }
+        .btn-green { background: #28a745; }
+        .btn-dark { background: #2b579a; }
+        .btn-purple { background: #7b2d8e; }
+        .btn-gray { background: white; border: 1px solid #ccc; color: #333; }
+        .btn-gray:hover { background: #eee; }
+        textarea {
+            width: 100%; height: 400px;
+            padding: 10px; border: 1px solid #ccc; border-radius: 5px;
+            background: #1e1e1e; color: #eee;
+            font-family: Consolas, monospace;
+            resize: vertical; white-space: pre;
+            box-sizing: border-box;
+        }
+        label { margin-right: 15px; cursor: pointer; font-size: 14px; display: flex; align-items: center; }
+        .spacer { flex-grow: 1; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <h1>📂 纯离线文件夹结构导出 V24.0</h1>
+    <label class="upload-box" for="folderInput">
+        <div style="font-size: 40px; color: #007bff; margin-bottom: 10px;">📁</div>
+        <div style="font-size: 16px; font-weight: bold;">点击此处选择文件夹</div>
+        <div style="font-size: 12px; color: #888; margin-top: 5px;">纯本地运行，无需网络</div>
+    </label>
+    <input type="file" id="folderInput" webkitdirectory directory multiple>
+    <div class="stats" id="statsBar" style="display:none;">
+        <span id="txtCount">文件数: 0</span>
+        <span id="txtSize">大小: 0 B</span>
+    </div>
+    <div class="toolbar">
+        <label><input type="radio" name="view" value="tree" checked> 树形图</label>
+        <label><input type="radio" name="view" value="md"> Markdown</label>
+        <label><input type="radio" name="view" value="list"> 列表</label>
+        <div style="width:1px; height:15px; background:#ccc; margin:0 10px;"></div>
+        <label><input type="checkbox" id="chkSize" checked> 大小</label>
+        <label><input type="checkbox" id="chkCount" checked> 统计</label>
+    </div>
+    <div class="toolbar" style="border:none; padding:0;">
+        <button class="btn btn-blue" id="btnRefresh">刷新预览</button>
+        <button class="btn btn-gray" id="btnCopy">复制</button>
+        <div class="spacer"></div>
+        <button class="btn btn-gray" id="btnMD">导出 MD</button>
+        <button class="btn btn-green" id="btnExcel">导出 Excel</button>
+        <button class="btn btn-dark" id="btnWordTable">导出Word(表格)</button>
+        <button class="btn btn-purple" id="btnWordText">导出Word(文字)</button>
+    </div>
+    <textarea id="output" readonly placeholder="等待上传..."></textarea>
+</div>
+<script>
+// ==================== 全局变量 ====================
+var filesData = [];
+var treeRoot = null;
+var rootName = "Root";
+var totalStats = { count: 0, size: 0 };
+
+// ==================== 工具函数 ====================
+var fmtSize = function(b) {
+    if (!b) return '0 B';
+    var u = ['B', 'KB', 'MB', 'GB'];
+    var i = Math.floor(Math.log(b) / Math.log(1024));
+    return (b / Math.pow(1024, i)).toFixed(2) + ' ' + u[i];
+};
+
+var downloadFile = function(content, filename, mime) {
+    var blob = new Blob([content], { type: mime });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+};
+
+var extractNumber = function(str) {
+    var match = str.match(/\d+/);
+    return match ? parseInt(match[0], 10) : Infinity;
+};
+
+// ==================== 树节点类 ====================
+function TreeNode(name, type, size) {
+    this.name = name;
+    this.type = type;
+    this.size = size || 0;
+    this.children = [];
+    this.totalCount = 0;
+    this.totalSize = 0;
+}
+
+TreeNode.prototype.addChild = function(node) {
+    this.children.push(node);
+};
+
+TreeNode.prototype.sortChildren = function() {
+    this.children.sort(function(a, b) {
+        if (a.type === 'dir' && b.type === 'file') return -1;
+        if (a.type === 'file' && b.type === 'dir') return 1;
+        var numA = extractNumber(a.name);
+        var numB = extractNumber(b.name);
+        if (numA !== numB) return numA - numB;
+        return a.name.localeCompare(b.name, 'zh-CN');
+    });
+    this.children.forEach(function(child) {
+        if (child.type === 'dir') child.sortChildren();
+    });
+};
+
+TreeNode.prototype.calcStats = function() {
+    if (this.type === 'file') {
+        return { count: 1, size: this.size };
+    }
+    var totalCount = 0, totalSize = 0;
+    this.children.forEach(function(child) {
+        var stats = child.calcStats();
+        totalCount += stats.count;
+        totalSize += stats.size;
+    });
+    this.totalCount = totalCount;
+    this.totalSize = totalSize;
+    return { count: totalCount, size: totalSize };
+};
+
+// ==================== 构建树结构 ====================
+var buildTree = function(files) {
+    var seenPaths = new Set();
+    var root = null;
+    
+    files.forEach(function(f) {
+        var path = f.webkitRelativePath;
+        if (path.split('/').some(function(p) { return p.startsWith('.'); })) return;
+        if (seenPaths.has(path)) return;
+        seenPaths.add(path);
+        
+        var parts = path.split('/');
+        if (!root) {
+            root = new TreeNode(parts[0], 'dir');
+            rootName = parts[0];
+        }
+        
+        var current = root;
+        for (var i = 1; i < parts.length; i++) {
+            var part = parts[i];
+            var isFile = (i === parts.length - 1);
+            
+            var found = null;
+            for (var j = 0; j < current.children.length; j++) {
+                if (current.children[j].name === part) {
+                    found = current.children[j];
+                    break;
+                }
+            }
+            
+            if (found) {
+                current = found;
+            } else {
+                var newNode = new TreeNode(part, isFile ? 'file' : 'dir', isFile ? f.size : 0);
+                current.addChild(newNode);
+                current = newNode;
+            }
+        }
+    });
+    
+    return root;
+};
+
+// ==================== 文件处理 ====================
+var handleFiles = function(files) {
+    if (!files.length) return;
+    filesData = Array.from(files);
+    treeRoot = buildTree(filesData);
+    if (!treeRoot) { alert('没有有效文件'); return; }
+    treeRoot.sortChildren();
+    var stats = treeRoot.calcStats();
+    totalStats = { count: stats.count, size: stats.size };
+    document.getElementById('statsBar').style.display = 'flex';
+    document.getElementById('txtCount').innerText = '📊 文件总数: ' + totalStats.count;
+    document.getElementById('txtSize').innerText = '💾 总大小: ' + fmtSize(totalStats.size);
+    renderView();
+};
+
+// ==================== 渲染函数 ====================
+var getMeta = function(node) {
+    var arr = [];
+    var showSize = document.getElementById('chkSize').checked;
+    var showCount = document.getElementById('chkCount').checked;
+    if (node.type === 'dir' && showCount) arr.push(node.totalCount + '文件');
+    if (showSize) arr.push(fmtSize(node.type === 'file' ? node.size : node.totalSize));
+    return arr.length ? ' [' + arr.join(', ') + ']' : '';
+};
+
+var renderTree = function(node, prefix, isLast) {
+    var txt = '';
+    txt += prefix + (isLast ? '└── ' : '├── ') + node.name + getMeta(node) + '\n';
+    if (node.type === 'dir') {
+        var newPrefix = prefix + (isLast ? '    ' : '│   ');
+        node.children.forEach(function(child, i) {
+            txt += renderTree(child, newPrefix, i === node.children.length - 1);
+        });
+    }
+    return txt;
+};
+
+var renderMD = function(node, depth) {
+    var txt = '';
+    var indent = '  '.repeat(depth);
+    var icon = node.type === 'dir' ? '📂' : '📄';
+    var bold = node.type === 'dir' ? '**' : '';
+    txt += indent + '- ' + icon + ' ' + bold + node.name + bold + getMeta(node) + '\n';
+    if (node.type === 'dir') {
+        node.children.forEach(function(child) {
+            txt += renderMD(child, depth + 1);
+        });
+    }
+    return txt;
+};
+
+var renderView = function() {
+    if (!treeRoot) return;
+    var mode = document.querySelector('input[name="view"]:checked').value;
+    var txt = '';
+    if (mode === 'list') {
+        var seenPaths = new Set();
+        var sortedFiles = filesData.filter(function(f) {
+            if (seenPaths.has(f.webkitRelativePath)) return false;
+            seenPaths.add(f.webkitRelativePath);
+            return true;
+        }).sort(function(a, b) {
+            return a.webkitRelativePath.localeCompare(b.webkitRelativePath, 'zh-CN');
+        });
+        txt = sortedFiles.map(function(f) {
+            return f.webkitRelativePath + (document.getElementById('chkSize').checked ? ' (' + fmtSize(f.size) + ')' : '');
+        }).join('\n');
+    } else if (mode === 'md') {
+        txt = renderMD(treeRoot, 0);
+    } else {
+        txt = treeRoot.name + getMeta(treeRoot) + '\n';
+        treeRoot.children.forEach(function(child, i) {
+            txt += renderTree(child, '', i === treeRoot.children.length - 1);
+        });
+    }
+    document.getElementById('output').value = txt;
+};
+
+// ==================== 公共：Word文档头尾 ====================
+var LINE_HEIGHT_PT = 29;
+var FILE_FONT_SIZE = '16pt';
+var INDENT_PT = 28;
+
+var getDirFontSize = function(level) {
+    var sizes = [24, 22, 20, 18, 16];
+    return sizes[Math.min(level, 4)] + 'pt';
+};
+
+var getIconFontSize = function(level) {
+    var sizes = [28, 24, 22, 20, 18];
+    return sizes[Math.min(level, 4)] + 'pt';
+};
+
+var wordHeader = function() {
+    return '<!DOCTYPE html>\n' +
+        '<html xmlns:o="urn:schemas-microsoft-com:office:office"\n' +
+        '      xmlns:w="urn:schemas-microsoft-com:office:word"\n' +
+        '      xmlns="http://www.w3.org/TR/REC-html40">\n' +
+        '<head>\n' +
+        '<meta charset="utf-8">\n' +
+        '<title>' + rootName + ' 目录结构</title>\n' +
+        '<!--[if gte mso 9]><xml>\n' +
+        '  <w:WordDocument>\n' +
+        '    <w:View>Print</w:View>\n' +
+        '    <w:Zoom>100</w:Zoom>\n' +
+        '    <w:DoNotOptimizeForBrowser/>\n' +
+        '  </w:WordDocument>\n' +
+        '</xml><![endif]-->\n' +
+        '<style>\n' +
+        '@page {size:21cm 29.7cm;margin-top:3.7cm;margin-bottom:3.5cm;margin-left:2.8cm;margin-right:2.6cm;}\n' +
+        'body {font-family:\'仿宋\',FangSong,serif;font-size:16pt;line-height:' + LINE_HEIGHT_PT + 'pt;mso-line-height-rule:exactly;color:#000;}\n' +
+        '.header {text-align:center;margin-bottom:10pt;}\n' +
+        '.title {font-family:\'方正小标宋简体\',SimSun,serif;font-size:28pt;font-weight:bold;margin:0;line-height:' + LINE_HEIGHT_PT + 'pt;}\n' +
+        '.subtitle {font-family:\'黑体\',SimHei;font-size:16pt;color:#333;margin:0;line-height:' + LINE_HEIGHT_PT + 'pt;}\n' +
+        '.stats-info {font-size:16pt;color:#333;text-indent:2em;margin-bottom:' + LINE_HEIGHT_PT + 'pt;}\n' +
+        '.divider {border-top:1px solid #000;margin:10pt 0 20pt 0;width:100%;}\n' +
+        '</style>\n' +
+        '</head>\n';
+};
+
+var wordBody = function(bodyContent) {
+    return '<body>\n' +
+        '<div class="header">\n' +
+        '<p class="title">' + rootName + '</p>\n' +
+        '<p class="subtitle">目录结构</p>\n' +
+        '<div class="divider"></div>\n' +
+        '</div>\n' +
+        '<p class="stats-info">文件总数: ' + totalStats.count + ' &nbsp;&nbsp; 总大小: ' + fmtSize(totalStats.size) + '</p>\n' +
+        bodyContent + '\n' +
+        '</body>\n' +
+        '</html>';
+};
+
+// ==================== 导出Word(表格版) ====================
+var exportWordTable = function() {
+    if (!treeRoot) { alert('请先上传文件'); return; }
+    
+    var buildRows = function(node, level) {
+        var rows = '';
+        var isDir = node.type === 'dir';
+        var meta = getMeta(node);
+        var fontSize = isDir ? getDirFontSize(level) : FILE_FONT_SIZE;
+        var fontWeight = isDir ? 'bold' : 'normal';
+        var fontFamily = isDir ? '黑体, SimHei' : '仿宋, FangSong';
+        var icon = isDir ? '📁' : '📄';
+        var iconSize = isDir ? getIconFontSize(level) : '16pt';
+        var paddingLeft = level * INDENT_PT;
+        
+        rows += '<tr>\n';
+        rows += '<td style="padding:0;margin:0;border:none;padding-left:' + paddingLeft + 'pt;mso-line-height-rule:exactly;line-height:' + LINE_HEIGHT_PT + 'pt;">\n';
+        rows += '<span style="font-size:' + iconSize + ';">' + icon + '</span>';
+        rows += '<span style="font-family:' + fontFamily + ';font-size:' + fontSize + ';font-weight:' + fontWeight + ';">' + node.name + '</span>';
+        if (meta) {
+            rows += '<span style="font-family:仿宋,FangSong;font-size:' + FILE_FONT_SIZE + ';color:#666;margin-left:8pt;">' + meta + '</span>';
+        }
+        rows += '</td>\n</tr>\n';
+        
+        if (isDir) {
+            node.children.forEach(function(child) {
+                rows += buildRows(child, level + 1);
+            });
+        }
+        return rows;
+    };
+    
+    var tableRows = '';
+    treeRoot.children.forEach(function(child) {
+        tableRows += buildRows(child, 0);
+    });
+    
+    var bodyContent = '<table style="border-collapse:collapse;width:100%;border:none;">\n' + tableRows + '</table>';
+    var content = wordHeader() + wordBody(bodyContent);
+    
+    downloadFile(content, rootName + '_目录结构(表格).doc', 'application/msword');
+};
+
+// ==================== 导出Word(文字版) - 使用Word原生列表层级 ====================
+var exportWordText = function() {
+    if (!treeRoot) { alert('请先上传文件'); return; }
+    
+    // 使用Word原生多级列表：mso-list 和 mso-level 属性
+    // 这样可以确保同级项目完美对齐，层级缩进由Word自动处理
+    var buildListItems = function(node, level) {
+        var html = '';
+        var isDir = node.type === 'dir';
+        var meta = getMeta(node);
+        var fontSize = isDir ? getDirFontSize(level) : FILE_FONT_SIZE;
+        var fontWeight = isDir ? 'bold' : 'normal';
+        var fontFamily = isDir ? '黑体, SimHei' : '仿宋, FangSong';
+        var icon = isDir ? '📁' : '📄';
+        var iconSize = isDir ? getIconFontSize(level) : '16pt';
+        
+        // 使用 mso-list 属性创建Word原生列表项
+        // l0 表示列表级别，level+1 因为Word级别从1开始
+        html += '<p style="margin:0;padding:0;mso-list:l0 level' + (level + 1) + ' lfo1;mso-line-height-rule:exactly;line-height:' + LINE_HEIGHT_PT + 'pt;tab-stops:list ' + (level * INDENT_PT) + 'pt;">';
+        html += '<span style="font-size:' + iconSize + ';">' + icon + '</span>';
+        html += '<span style="font-family:' + fontFamily + ';font-size:' + fontSize + ';font-weight:' + fontWeight + ';">' + node.name + '</span>';
+        if (meta) {
+            html += '<span style="font-family:仿宋,FangSong;font-size:' + FILE_FONT_SIZE + ';color:#666;margin-left:8pt;">' + meta + '</span>';
+        }
+        html += '</p>\n';
+        
+        if (isDir) {
+            node.children.forEach(function(child) {
+                html += buildListItems(child, level + 1);
+            });
+        }
+        return html;
+    };
+    
+    var bodyContent = '';
+    treeRoot.children.forEach(function(child) {
+        bodyContent += buildListItems(child, 0);
+    });
+    
+    // 添加列表定义
+    var listDefinition = '<!--[if gte mso 9]><xml>\n' +
+        '<w:WordDocument>\n' +
+        '<w:Lists>\n' +
+        '<w:List w:Def="0">\n' +
+        '<w:ListDef w:ListDefId="0" w:ListType="SingleLevel">\n' +
+        '<w:Level w:Level="1" w:Start="1" w:Format="None">\n' +
+        '<w:NumberFormat w:val="none"/>\n' +
+        '<w:LevelText w:val=""/>\n' +
+        '<w:LevelJustify w:val="left"/>\n' +
+        '<w:PreviousLevel w:val="0"/>\n' +
+        '<w:Indent w:val="0" w:hanging="0"/>\n' +
+        '</w:Level>\n' +
+        '<w:Level w:Level="2" w:Start="1" w:Format="None">\n' +
+        '<w:NumberFormat w:val="none"/>\n' +
+        '<w:LevelText w:val=""/>\n' +
+        '<w:LevelJustify w:val="left"/>\n' +
+        '<w:PreviousLevel w:val="1"/>\n' +
+        '<w:Indent w:val="420" w:hanging="0"/>\n' +
+        '</w:Level>\n' +
+        '<w:Level w:Level="3" w:Start="1" w:Format="None">\n' +
+        '<w:NumberFormat w:val="none"/>\n' +
+        '<w:LevelText w:val=""/>\n' +
+        '<w:LevelJustify w:val="left"/>\n' +
+        '<w:PreviousLevel w:val="2"/>\n' +
+        '<w:Indent w:val="840" w:hanging="0"/>\n' +
+        '</w:Level>\n' +
+        '<w:Level w:Level="4" w:Start="1" w:Format="None">\n' +
+        '<w:NumberFormat w:val="none"/>\n' +
+        '<w:LevelText w:val=""/>\n' +
+        '<w:LevelJustify w:val="left"/>\n' +
+        '<w:PreviousLevel w:val="3"/>\n' +
+        '<w:Indent w:val="1260" w:hanging="0"/>\n' +
+        '</w:Level>\n' +
+        '<w:Level w:Level="5" w:Start="1" w:Format="None">\n' +
+        '<w:NumberFormat w:val="none"/>\n' +
+        '<w:LevelText w:val=""/>\n' +
+        '<w:LevelJustify w:val="left"/>\n' +
+        '<w:PreviousLevel w:val="4"/>\n' +
+        '<w:Indent w:val="1680" w:hanging="0"/>\n' +
+        '</w:Level>\n' +
+        '</w:ListDef>\n' +
+        '</w:List>\n' +
+        '</w:Lists>\n' +
+        '</w:WordDocument>\n' +
+        '</xml><![endif]-->\n';
+    
+    var content = wordHeader().replace('</head>\n', listDefinition + '</head>\n') + wordBody(bodyContent);
+    
+    downloadFile(content, rootName + '_目录结构(文字).doc', 'application/msword');
+};
+
+// ==================== 导出Excel ====================
+var exportExcel = function() {
+    if (!treeRoot) { alert('请先上传文件'); return; }
+    var seenPaths = new Set();
+    var uniqueFiles = filesData.filter(function(f) {
+        if (seenPaths.has(f.webkitRelativePath)) return false;
+        seenPaths.add(f.webkitRelativePath);
+        return true;
+    }).sort(function(a, b) {
+        return a.webkitRelativePath.localeCompare(b.webkitRelativePath, 'zh-CN');
+    });
+    var rows = uniqueFiles.map(function(f) {
+        return '<tr><td>' + f.name + '</td><td>' + f.webkitRelativePath + '</td><td>' + (f.name.split('.').pop() || '') + '</td><td>' + fmtSize(f.size) + '</td><td>' + f.size + '</td></tr>';
+    }).join('');
+    var content = '<html xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="UTF-8"></head><body><table border="1"><tr style="background:#eee;font-weight:bold"><td>文件名</td><td>完整路径</td><td>类型</td><td>大小</td><td>字节数</td></tr>' + rows + '</table></body></html>';
+    downloadFile(content, rootName + '.xls', 'application/vnd.ms-excel');
+};
+
+// ==================== 事件绑定 ====================
+document.getElementById('folderInput').addEventListener('change', function(e) {
+    handleFiles(e.target.files);
+});
+document.getElementById('btnRefresh').addEventListener('click', renderView);
+document.querySelectorAll('input[type="radio"], input[type="checkbox"]').forEach(function(el) {
+    el.addEventListener('change', renderView);
+});
+document.getElementById('btnCopy').addEventListener('click', function() {
+    document.getElementById('output').select();
+    document.execCommand('copy');
+    alert('已复制');
+});
+document.getElementById('btnMD').addEventListener('click', function() {
+    if (!document.getElementById('output').value) return;
+    downloadFile(document.getElementById('output').value, rootName + '.md', 'text/markdown');
+});
+document.getElementById('btnWordTable').addEventListener('click', exportWordTable);
+document.getElementById('btnWordText').addEventListener('click', exportWordText);
+document.getElementById('btnExcel').addEventListener('click', exportExcel);
+</script>
+</body>
+</html>
