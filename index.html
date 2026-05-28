@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>文件夹导出工具 V24.0 (100%离线版)</title>
+    <title>文件夹导出工具 V25.0 (100%离线版)</title>
     <style>
         :root { --primary: #007bff; --bg: #f4f6f9; --text: #333; }
         body {
@@ -72,7 +72,7 @@
 </head>
 <body>
 <div class="container">
-    <h1>📂 纯离线文件夹结构导出 V24.0</h1>
+    <h1>📂 纯离线文件夹结构导出 V25.0</h1>
     <label class="upload-box" for="folderInput">
         <div style="font-size: 40px; color: #007bff; margin-bottom: 10px;">📁</div>
         <div style="font-size: 16px; font-weight: bold;">点击此处选择文件夹</div>
@@ -313,6 +313,15 @@ var getIconFontSize = function(level) {
     return sizes[Math.min(level, 4)] + 'pt';
 };
 
+// 获取图标：使用emoji图标
+var getDirIcon = function() {
+    return '📁';  // 文件夹图标
+};
+
+var getFileIcon = function() {
+    return '📄';  // PDF/文件图标
+};
+
 var wordHeader = function() {
     return '<!DOCTYPE html>\n' +
         '<html xmlns:o="urn:schemas-microsoft-com:office:office"\n' +
@@ -364,7 +373,7 @@ var exportWordTable = function() {
         var fontSize = isDir ? getDirFontSize(level) : FILE_FONT_SIZE;
         var fontWeight = isDir ? 'bold' : 'normal';
         var fontFamily = isDir ? '黑体, SimHei' : '仿宋, FangSong';
-        var icon = isDir ? '📁' : '📄';
+        var icon = isDir ? getDirIcon() : getFileIcon();
         var iconSize = isDir ? getIconFontSize(level) : '16pt';
         var paddingLeft = level * INDENT_PT;
         
@@ -396,25 +405,25 @@ var exportWordTable = function() {
     downloadFile(content, rootName + '_目录结构(表格).doc', 'application/msword');
 };
 
-// ==================== 导出Word(文字版) - 使用Word原生列表层级 ====================
+// ==================== 导出Word(文字版) - 使用margin-left实现缩进 ====================
 var exportWordText = function() {
     if (!treeRoot) { alert('请先上传文件'); return; }
     
-    // 使用Word原生多级列表：mso-list 和 mso-level 属性
-    // 这样可以确保同级项目完美对齐，层级缩进由Word自动处理
-    var buildListItems = function(node, level) {
+    // 使用简单的margin-left实现缩进，类似表格版但使用<p>标签
+    // 这样可以确保同级项目完美对齐
+    var buildParagraphs = function(node, level) {
         var html = '';
         var isDir = node.type === 'dir';
         var meta = getMeta(node);
         var fontSize = isDir ? getDirFontSize(level) : FILE_FONT_SIZE;
         var fontWeight = isDir ? 'bold' : 'normal';
         var fontFamily = isDir ? '黑体, SimHei' : '仿宋, FangSong';
-        var icon = isDir ? '📁' : '📄';
+        var icon = isDir ? getDirIcon() : getFileIcon();
         var iconSize = isDir ? getIconFontSize(level) : '16pt';
+        var marginLeft = level * INDENT_PT;
         
-        // 使用 mso-list 属性创建Word原生列表项
-        // l0 表示列表级别，level+1 因为Word级别从1开始
-        html += '<p style="margin:0;padding:0;mso-list:l0 level' + (level + 1) + ' lfo1;mso-line-height-rule:exactly;line-height:' + LINE_HEIGHT_PT + 'pt;tab-stops:list ' + (level * INDENT_PT) + 'pt;">';
+        // 使用margin-left实现缩进，mso-line-height-rule确保行高一致
+        html += '<p style="margin:0;padding:0;margin-left:' + marginLeft + 'pt;mso-line-height-rule:exactly;line-height:' + LINE_HEIGHT_PT + 'pt;">';
         html += '<span style="font-size:' + iconSize + ';">' + icon + '</span>';
         html += '<span style="font-family:' + fontFamily + ';font-size:' + fontSize + ';font-weight:' + fontWeight + ';">' + node.name + '</span>';
         if (meta) {
@@ -424,7 +433,7 @@ var exportWordText = function() {
         
         if (isDir) {
             node.children.forEach(function(child) {
-                html += buildListItems(child, level + 1);
+                html += buildParagraphs(child, level + 1);
             });
         }
         return html;
@@ -432,57 +441,10 @@ var exportWordText = function() {
     
     var bodyContent = '';
     treeRoot.children.forEach(function(child) {
-        bodyContent += buildListItems(child, 0);
+        bodyContent += buildParagraphs(child, 0);
     });
     
-    // 添加列表定义
-    var listDefinition = '<!--[if gte mso 9]><xml>\n' +
-        '<w:WordDocument>\n' +
-        '<w:Lists>\n' +
-        '<w:List w:Def="0">\n' +
-        '<w:ListDef w:ListDefId="0" w:ListType="SingleLevel">\n' +
-        '<w:Level w:Level="1" w:Start="1" w:Format="None">\n' +
-        '<w:NumberFormat w:val="none"/>\n' +
-        '<w:LevelText w:val=""/>\n' +
-        '<w:LevelJustify w:val="left"/>\n' +
-        '<w:PreviousLevel w:val="0"/>\n' +
-        '<w:Indent w:val="0" w:hanging="0"/>\n' +
-        '</w:Level>\n' +
-        '<w:Level w:Level="2" w:Start="1" w:Format="None">\n' +
-        '<w:NumberFormat w:val="none"/>\n' +
-        '<w:LevelText w:val=""/>\n' +
-        '<w:LevelJustify w:val="left"/>\n' +
-        '<w:PreviousLevel w:val="1"/>\n' +
-        '<w:Indent w:val="420" w:hanging="0"/>\n' +
-        '</w:Level>\n' +
-        '<w:Level w:Level="3" w:Start="1" w:Format="None">\n' +
-        '<w:NumberFormat w:val="none"/>\n' +
-        '<w:LevelText w:val=""/>\n' +
-        '<w:LevelJustify w:val="left"/>\n' +
-        '<w:PreviousLevel w:val="2"/>\n' +
-        '<w:Indent w:val="840" w:hanging="0"/>\n' +
-        '</w:Level>\n' +
-        '<w:Level w:Level="4" w:Start="1" w:Format="None">\n' +
-        '<w:NumberFormat w:val="none"/>\n' +
-        '<w:LevelText w:val=""/>\n' +
-        '<w:LevelJustify w:val="left"/>\n' +
-        '<w:PreviousLevel w:val="3"/>\n' +
-        '<w:Indent w:val="1260" w:hanging="0"/>\n' +
-        '</w:Level>\n' +
-        '<w:Level w:Level="5" w:Start="1" w:Format="None">\n' +
-        '<w:NumberFormat w:val="none"/>\n' +
-        '<w:LevelText w:val=""/>\n' +
-        '<w:LevelJustify w:val="left"/>\n' +
-        '<w:PreviousLevel w:val="4"/>\n' +
-        '<w:Indent w:val="1680" w:hanging="0"/>\n' +
-        '</w:Level>\n' +
-        '</w:ListDef>\n' +
-        '</w:List>\n' +
-        '</w:Lists>\n' +
-        '</w:WordDocument>\n' +
-        '</xml><![endif]-->\n';
-    
-    var content = wordHeader().replace('</head>\n', listDefinition + '</head>\n') + wordBody(bodyContent);
+    var content = wordHeader() + wordBody(bodyContent);
     
     downloadFile(content, rootName + '_目录结构(文字).doc', 'application/msword');
 };
